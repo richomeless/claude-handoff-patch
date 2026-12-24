@@ -14,6 +14,7 @@ import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.registersUsed
 import app.richomeless.patches.shared.Constants.COMPATIBILITY_CLAUDE
 import com.android.tools.smali.dexlib2.AccessFlags
+import com.android.tools.smali.dexlib2.Opcode
 
 /**
  * Adds a one-tap, fully local "Export handoff" item to the overflow menu of
@@ -31,17 +32,17 @@ import com.android.tools.smali.dexlib2.AccessFlags
  * composable returning a List of menu entries. It is fingerprinted by the
  * resource-id cluster that co-occurs only there ("Untitled" fallback,
  * "Conversation outline", "Copy conversation ID", "Delete"). The new item
- * is inserted into the same builder list just before finalization, above
- * the divider + Delete entry (appending after Delete put it below the
- * menu fold on device), built through the same item factory as the stock
- * items, and is deliberately NOT gated on the employee/internal flag that
- * hides "Copy conversation ID" from regular users, nor on the
- * conversation id being populated at composition time: the click handler
- * captures the menu state holder and resolves the id lazily at tap time.
- * The injected smali uses explicit dead registers (v0..v6, mirroring the
- * stock Delete block) instead of temporary registers, after the first
- * on-device build (v1.0.0-dev.1, temp registers + append-after-Delete +
- * null-id guard) mounted cleanly but showed no menu item.
+ * is appended to the same builder list in both arms of the Delete branch
+ * (see the execute block: a single insertion before finalization was
+ * jumped over by the Delete branch's goto in dev.1/dev.2, proven by
+ * diffing the on-device patched APK), landing above the divider + Delete
+ * entry, built through the same item factory as the stock items, and is
+ * deliberately NOT gated on the employee/internal flag that hides "Copy
+ * conversation ID" from regular users, nor on the conversation id being
+ * populated at composition time: the click handler captures the menu
+ * state holder and resolves the id lazily at tap time. The injected
+ * smali uses explicit registers (v0..v6, mirroring the stock Delete
+ * block) instead of temporary registers.
  *
  * Click handling: menu items carry an obfuscated Kotlin Function0
  * (`Lq20/b;` in this build). Extension source cannot implement that
@@ -158,42 +159,64 @@ val exportHandoffPatch = bytecodePatch(
             // finalization call instead of hard-coded.
             val builderRegister = finalize.instruction.registersUsed.first()
 
-            // Insert the item just before finalization, above the trailing
-            // divider + Delete (builder index size-2, clamped to 0), so it
-            // is visible without scrolling the menu. Explicit registers
-            // v0..v6 are dead at this point (live: v8 composer, builder,
-            // v37 header list) and mirror the stock Delete block exactly:
+            // Root cause of the missing item in v1.0.0-dev.1/dev.2,
+            // proven by diffing the on-device patched APK against stock:
+            // the injection sat immediately before builder finalization,
+            // but the Delete branch ends with `goto finalization`, and
+            // the patcher retargets that goto to the finalization
+            // instruction itself — jumping straight over the injected
+            // block. Whenever Delete is present (the normal case) the
+            // item was never added; only the no-Delete fall-through path
+            // executed it. Inserting before the Delete guard does not
+            // help either: every path reaches that guard via a goto,
+            // which would likewise skip an insertion placed there.
+            //
+            // Fix: insert the same append block into BOTH branches, at
+            // points reached by fall-through, so exactly one copy runs:
+            //  1. right after the Delete guard `if-eqz v33, else`
+            //     (9 instructions before the Delete label literal in
+            //     1.261222.19), so the item lands above the divider +
+            //     Delete that this branch then appends;
+            //  2. immediately before finalization (the else branch's
+            //     fall-through), appending last when there is no Delete.
+            // Explicit registers v0..v6 mirror the stock Delete block:
             // v0 label, v1 icon, v2 destructive, v3 tag, v4 onClick,
-            // v5 mask 28 (same as stock normal items), v6 scratch. No
-            // temporary registers, no employee-flag test, and no null-id
-            // guard: the click captures the menu state holder (this.CJ,
-            // p0 is never overwritten) and resolves the conversation id
-            // lazily at tap time, so the item always shows. Label is a
-            // plain string for now ("Export handoff"); localize later if
-            // North wants Arabic+English.
-            match.method.addInstructions(
-                finalize.index,
-                """
-                    iget-object v6, p0, Ld51/cq;->CJ:Ljava/lang/Object;
-                    new-instance v4, $HANDOFF_CLICK
-                    invoke-direct { v4, v6 }, $HANDOFF_CLICK-><init>(Ljava/lang/Object;)V
-                    const-string v0, "Export handoff"
-                    sget-object v6, Lh20/d;->F:Lh20/c;
-                    iget-object v1, v6, Lh20/c;->D6:Lh20/d;
-                    const/4 v2, 0x0
-                    const/4 v3, 0x0
-                    const/16 v5, 0x1c
-                    invoke-static/range { v0 .. v5 }, Le11/hh;->B0(Ljava/lang/String;Lh20/d;ZLjava/lang/Object;Lq20/b;I)Lh25/bz;
-                    move-result-object v6
-                    invoke-virtual { v$builderRegister }, Lq05/d;->B()I
-                    move-result v0
-                    add-int/lit8 v0, v0, -0x2
-                    if-gez v0, :handoff_insert
-                    const/4 v0, 0x0
-                    :handoff_insert
-                    invoke-virtual { v$builderRegister, v0, v6 }, Lq05/d;->add(ILjava/lang/Object;)V
-                """
-            )
+            // v5 mask 28 (same as stock normal items), v6 scratch.
+            // v4 normally holds the icon catalog and the Delete block
+            // still reads it after insertion point 1, so the block
+            // restores v4 from Lh20/d;->F before returning. No employee
+            // flag test and no null-id guard: the click captures the
+            // menu state holder (this.CJ, p0 is never overwritten) and
+            // resolves the conversation id lazily at tap time. Label is
+            // a plain string for now ("Export handoff").
+            val deleteLiteral = match.instructionMatches[4]
+            val deleteGuardIndex = deleteLiteral.index - 9
+            if (match.method.instructions[deleteGuardIndex].opcode != Opcode.IF_EQZ) {
+                throw PatchException(
+                    "Export handoff: Delete guard not found before Delete label; " +
+                        "build differs from Claude 1.261222.19"
+                )
+            }
+
+            val appendItem = """
+                iget-object v6, p0, Ld51/cq;->CJ:Ljava/lang/Object;
+                new-instance v4, $HANDOFF_CLICK
+                invoke-direct { v4, v6 }, $HANDOFF_CLICK-><init>(Ljava/lang/Object;)V
+                const-string v0, "Export handoff"
+                sget-object v6, Lh20/d;->F:Lh20/c;
+                iget-object v1, v6, Lh20/c;->D6:Lh20/d;
+                const/4 v2, 0x0
+                const/4 v3, 0x0
+                const/16 v5, 0x1c
+                invoke-static/range { v0 .. v5 }, Le11/hh;->B0(Ljava/lang/String;Lh20/d;ZLjava/lang/Object;Lq20/b;I)Lh25/bz;
+                move-result-object v6
+                sget-object v4, Lh20/d;->F:Lh20/c;
+                invoke-virtual { v$builderRegister, v6 }, Lq05/d;->add(Ljava/lang/Object;)Z
+            """
+
+            // Later index first so the earlier index stays valid.
+            match.method.addInstructions(finalize.index, appendItem)
+            match.method.addInstructions(deleteGuardIndex + 1, appendItem)
         }
     }
 }
