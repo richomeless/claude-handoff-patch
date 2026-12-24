@@ -1,79 +1,104 @@
 package app.richomeless.claudehandoff.extension;
 
-import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
-import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.widget.Toast;
 
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.OutputStreamWriter;
-import java.lang.reflect.Method;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Android shell around {@link HandoffMarkdown}: save/share the .md file
- * (primary route — survives main-user to work-user transfer and long logs)
- * and copy to clipboard (secondary, short chats only).
+ * Android shell around {@link HandoffMarkdown}: save the .md file straight
+ * to the Downloads folder (primary route — survives main-user to work-user
+ * transfer and long logs) and copy to clipboard (secondary, short chats
+ * only).
  *
  * <p>Everything is local: no network, no quota use, works after the
  * account's quota is exhausted.
  *
- * <p>Sharing reuses Claude's own FileProvider
- * ({@code WaitingFileProvider}, authority
- * {@code com.anthropic.claude.provider}, verified in 1.261222.19): its
- * paths XML covers {@code cache-path tmp/} and {@code files-path tmp/}, so
- * the .md is written under {@code cacheDir/tmp/} and no resource patch or
- * extra provider declaration is needed. AndroidX Core's FileProvider is
- * R8-obfuscated to {@code Lp7/d;} in that build (there is no
- * {@code androidx.core.content.FileProvider} class at runtime), so
- * {@code getUriForFile} is called reflectively, trying the obfuscated name
- * first and the AndroidX name as a fallback for other builds.
+ * <p>Saving goes through the MediaStore Downloads collection
+ * ({@code MediaStore.Downloads}, API 29+; Claude's minSdk is 32), so no
+ * storage permission is needed and no share sheet is shown. The row is
+ * inserted with {@code IS_PENDING=1}, written, then published with
+ * {@code IS_PENDING=0}; on failure the pending row is deleted so no empty
+ * file is left behind. If a file with the same name already exists,
+ * MediaStore renames the new one (e.g. {@code name (1).md}) instead of
+ * overwriting, and the toast reports the actual saved name.
  */
 public final class AndroidHandoffActions {
-
-    /** Authority of Claude's WaitingFileProvider (1.261222.19). */
-    static final String PROVIDER_AUTHORITY = "com.anthropic.claude.provider";
 
     private AndroidHandoffActions() {
     }
 
-    /** Writes the handoff to cache/tmp and opens the system share sheet. */
-    public static void shareMarkdown(Context context, String fileName, String markdown) {
+    /**
+     * Saves the handoff .md to Downloads and toasts the saved file name.
+     * No share sheet; failures toast the reason and leave no partial file.
+     */
+    public static void saveMarkdownToDownloads(
+            Context context, String fileName, String markdown) {
+        ContentResolver resolver = context.getContentResolver();
+        Uri uri = null;
         try {
-            File dir = new File(context.getCacheDir(), "tmp");
-            if (!dir.exists() && !dir.mkdirs()) {
-                throw new IllegalStateException("Could not create export directory");
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, "text/markdown");
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS);
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            uri = resolver.insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) {
+                throw new IllegalStateException(
+                        "MediaStore refused the Downloads entry");
             }
-            File file = new File(dir, fileName);
-            try (OutputStreamWriter writer = new OutputStreamWriter(
-                    new FileOutputStream(file), StandardCharsets.UTF_8)) {
-                writer.write(markdown);
+            try (OutputStream out = resolver.openOutputStream(uri)) {
+                if (out == null) {
+                    throw new IllegalStateException(
+                            "Could not open the Downloads file for writing");
+                }
+                out.write(markdown.getBytes(StandardCharsets.UTF_8));
             }
-            Uri uri = getUriForFile(context, file);
-            Intent intent = new Intent(Intent.ACTION_SEND)
-                    .setType("text/markdown")
-                    .putExtra(Intent.EXTRA_STREAM, uri)
-                    .putExtra(Intent.EXTRA_SUBJECT, fileName)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            // ClipData carries the URI grant through the chooser to the
-            // finally chosen target on all Android versions.
-            intent.setClipData(ClipData.newUri(
-                    context.getContentResolver(), fileName, uri));
-            Intent chooser = Intent.createChooser(intent, "Export handoff");
-            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            if (!(context instanceof Activity)) {
-                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            }
-            context.startActivity(chooser);
+            ContentValues publish = new ContentValues();
+            publish.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            resolver.update(uri, publish, null, null);
+            toast(context, "Saved to Downloads: " + savedName(resolver, uri, fileName),
+                    Toast.LENGTH_LONG);
         } catch (Exception e) {
+            if (uri != null) {
+                try {
+                    resolver.delete(uri, null, null);
+                } catch (Exception ignored) {
+                    // Best effort: do not mask the original failure.
+                }
+            }
             toast(context, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG);
         }
+    }
+
+    /** Actual display name after insert (MediaStore may rename on collision). */
+    private static String savedName(ContentResolver resolver, Uri uri, String fallback) {
+        try (Cursor cursor = resolver.query(uri,
+                new String[]{MediaStore.MediaColumns.DISPLAY_NAME},
+                null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isEmpty()) {
+                    return name;
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall back to the requested name.
+        }
+        return fallback;
     }
 
     /** Copies the handoff text; may not cross Android user/profile boundaries. */
@@ -95,31 +120,5 @@ public final class AndroidHandoffActions {
             new Handler(Looper.getMainLooper()).post(
                     () -> Toast.makeText(context, message, duration).show());
         }
-    }
-
-    /**
-     * {@code FileProvider.getUriForFile} via reflection: obfuscated
-     * {@code p7.d} in Claude 1.261222.19, AndroidX name as fallback.
-     */
-    private static Uri getUriForFile(Context context, File file) throws Exception {
-        String[] classNames = {"p7.d", "androidx.core.content.FileProvider"};
-        Exception last = null;
-        for (String className : classNames) {
-            try {
-                Class<?> provider = Class.forName(className);
-                Method method = provider.getMethod("getUriForFile",
-                        Context.class, String.class, File.class);
-                Object uri = method.invoke(null, context, PROVIDER_AUTHORITY, file);
-                if (uri instanceof Uri) {
-                    return (Uri) uri;
-                }
-                throw new IllegalStateException(
-                        className + ".getUriForFile returned no Uri");
-            } catch (Exception e) {
-                last = e;
-            }
-        }
-        throw new IllegalStateException(
-                "FileProvider not found (tried p7.d and AndroidX)", last);
     }
 }

@@ -3,14 +3,16 @@
 A [Morphe](https://morphe.software) patch for the Claude Android app
 (`com.anthropic.claude`) that adds a one-tap **Export handoff** action.
 
-> **Status: prerelease, not yet device-verified.** The patch adds an
-> **Export handoff** item to the conversation overflow menu (not gated on
-> the employee/internal flag), reads the conversation from Claude's local
-> snapshot cache, and shares the Markdown file through Claude's own
-> FileProvider. It is pinned to Claude `1.261222.19` and fails loudly on a
-> build whose obfuscation differs. CI compilation passed (Release run #26,
-> 2026-12-24); this prerelease exists for on-device root-mount testing, and
-> that test still has to pass before relying on it.
+> **Status: prerelease.** The patch adds an **Export handoff** item to the
+> conversation overflow menu (not gated on the employee/internal flag),
+> reads the conversation from Claude's local snapshot cache, and saves the
+> Markdown file automatically to the Downloads folder (no share sheet),
+> with a toast confirming the saved file name. It is pinned to Claude
+> `1.261222.19` and fails loudly on a build whose obfuscation differs.
+> Device-verified on 2026-12-24 via root mount: in v1.0.0-dev.3 the menu
+> item appeared and tapping it produced the handoff `.md` (through the
+> share sheet); the automatic Downloads save replaces the share sheet in
+> the next prerelease and still needs its own on-device test.
 
 ## Why
 
@@ -34,8 +36,9 @@ The export keeps, in chronological order:
 - a step index up front, and a header telling the receiving Claude to
   continue from the last step instead of redoing the investigation
 
-Copy-to-clipboard is offered as a secondary route for short chats; the
-`.md` file is the reliable route for long logs and for moving between
+Tapping **Export handoff** saves `claude-handoff-YYYYMMDD-HHMM.md`
+straight to Downloads — attach that file in the second account's chat.
+The `.md` file is the reliable route for long logs and for moving between
 Android users/profiles.
 
 ## Supported version
@@ -68,17 +71,17 @@ secondary, later surface.
 ## 🩹 Patches list
 
 <!-- PATCHES_START -->
-> **[v1.0.0-dev.3](https://github.com/richomeless/claude-handoff-patch/releases/tag/v1.0.0-dev.3)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**1 patch** across **1 app**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
-| # | App | Patches | Version | Package |
-|---|---|---|---|---|
-| 1 | [**Claude**](PATCHES.md#claude-comanthropicclaude) | 1 | `1.261222.19` | [`com.anthropic.claude`](https://play.google.com/store/apps/details?id=com.anthropic.claude) |
+#### A list of your patches will automatically be shown here after your first patches release is created.
+
+&nbsp;
+
 <!-- PATCHES_END -->
 
 ## Privacy
 
-The export is generated entirely on your device and only leaves it when you
-share or copy it yourself. It contains everything in the session — including
+The export is generated entirely on your device, saved to Downloads, and
+only leaves the device when you send the file yourself. It contains everything in the session — including
 commands and tool outputs — so read it before sharing it anywhere public.
 
 ## Building

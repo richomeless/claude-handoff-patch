@@ -17,7 +17,8 @@ import java.util.Locale;
  * Android shell for the snapshot-cache export: locate Claude's
  * {@code acc_<account>_org_<org>_conversation_snapshots.db}, read one
  * conversation read-only, convert with {@link SnapshotConverter}, render
- * with {@link HandoffMarkdown}, and share via {@link AndroidHandoffActions}.
+ * with {@link HandoffMarkdown}, and save to Downloads via
+ * {@link AndroidHandoffActions}.
  *
  * <p>Everything is local and read-only: the database is opened with
  * {@link SQLiteDatabase#OPEN_READONLY} (WAL sidecars are read by SQLite
@@ -36,9 +37,9 @@ public final class SnapshotExporter {
      * Entry point for the chat-menu hook: the injected click handler only
      * carries the conversation id, so the application Context is resolved
      * here via {@code ActivityThread.currentApplication()} (no Context is
-     * captured by Claude's menu lambda). The database read and Markdown
-     * render run off the main thread; the share chooser is started with
-     * {@code FLAG_ACTIVITY_NEW_TASK} from the application context.
+     * captured by Claude's menu lambda). The database read, Markdown
+     * render, and Downloads save run off the main thread; no share sheet
+     * is shown, only a confirmation toast.
      */
     public static void exportConversation(String conversationId) {
         Context context = applicationContext();
@@ -49,8 +50,8 @@ public final class SnapshotExporter {
     }
 
     /**
-     * Shares the handoff .md for the given conversation, or toasts why it
-     * could not. Work happens on a background thread.
+     * Saves the handoff .md for the given conversation to Downloads, or
+     * toasts why it could not. Work happens on a background thread.
      */
     public static void exportConversation(Context context, String conversationId) {
         Context appContext = context.getApplicationContext();
@@ -59,7 +60,7 @@ public final class SnapshotExporter {
                 String markdown = buildMarkdown(appContext, conversationId);
                 String stamp = new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US)
                         .format(new Date());
-                AndroidHandoffActions.shareMarkdown(
+                AndroidHandoffActions.saveMarkdownToDownloads(
                         appContext, HandoffMarkdown.fileNameFor(null, stamp), markdown);
             } catch (Exception e) {
                 AndroidHandoffActions.toast(appContext,
@@ -93,7 +94,7 @@ public final class SnapshotExporter {
         return null;
     }
 
-    /** Builds the handoff Markdown without sharing (also handy for tests). */
+    /** Builds the handoff Markdown without saving (also handy for tests). */
     public static String buildMarkdown(Context context, String conversationId)
             throws Exception {
         File dbFile = findDatabase(context, conversationId);
