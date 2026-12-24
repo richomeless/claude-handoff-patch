@@ -1,3 +1,10 @@
+## [1.0.0-dev.3](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.2...v1.0.0-dev.3) (2026-12-24)
+
+### 🐛 Bug Fixes
+
+* inject Export handoff in both Delete branches ([1de7ce5](https://github.com/richomeless/claude-handoff-patch/commit/1de7ce5d1788f0736bf2896b18ad6aa43819494f))
+* resolve handoffClass compile error ([18c32f3](https://github.com/richomeless/claude-handoff-patch/commit/18c32f3b02f10c66d7a2114067e8cb0c9ea19aa0))
+
 ## [1.0.0-dev.2](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.1...v1.0.0-dev.2) (2026-12-24)
 
 ### 🐛 Bug Fixes
