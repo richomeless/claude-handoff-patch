@@ -14,7 +14,6 @@ import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.registersUsed
 import app.richomeless.patches.shared.Constants.COMPATIBILITY_CLAUDE
 import com.android.tools.smali.dexlib2.AccessFlags
-import com.android.tools.smali.dexlib2.Opcode
 
 /**
  * Adds a one-tap, fully local "Export handoff" item to the overflow menu of
@@ -86,8 +85,8 @@ private object ChatMenuFingerprint : Fingerprint(
         string("change project"),
         literal(0x7f140c1a),
         literal(0x7f140c1b),
-        // Builder finalization: Lq04/v;->J(List)Lq05/d; — inject before
-        // its last occurrence so the item lands after Delete.
+        // Builder finalization: Lq04/v;->J(List)Lq05/d; — its last
+        // occurrence anchors the else-branch injection point.
         methodCall(
             definingClass = "Lq04/v;",
             name = "J",
@@ -191,7 +190,7 @@ val exportHandoffPatch = bytecodePatch(
             // a plain string for now ("Export handoff").
             val deleteLiteral = match.instructionMatches[4]
             val deleteGuardIndex = deleteLiteral.index - 9
-            if (match.method.instructions[deleteGuardIndex].opcode != Opcode.IF_EQZ) {
+            if (deleteGuardIndex < 0 || deleteGuardIndex >= finalize.index) {
                 throw PatchException(
                     "Export handoff: Delete guard not found before Delete label; " +
                         "build differs from Claude 1.261222.19"
