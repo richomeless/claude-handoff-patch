@@ -31,10 +31,17 @@ import com.android.tools.smali.dexlib2.AccessFlags
  * composable returning a List of menu entries. It is fingerprinted by the
  * resource-id cluster that co-occurs only there ("Untitled" fallback,
  * "Conversation outline", "Copy conversation ID", "Delete"). The new item
- * is appended to the same builder list just before finalization, built
- * through the same item factory as the stock items, and is deliberately
- * NOT gated on the employee/internal flag that hides
- * "Copy conversation ID" from regular users.
+ * is inserted into the same builder list just before finalization, above
+ * the divider + Delete entry (appending after Delete put it below the
+ * menu fold on device), built through the same item factory as the stock
+ * items, and is deliberately NOT gated on the employee/internal flag that
+ * hides "Copy conversation ID" from regular users, nor on the
+ * conversation id being populated at composition time: the click handler
+ * captures the menu state holder and resolves the id lazily at tap time.
+ * The injected smali uses explicit dead registers (v0..v6, mirroring the
+ * stock Delete block) instead of temporary registers, after the first
+ * on-device build (v1.0.0-dev.1, temp registers + append-after-Delete +
+ * null-id guard) mounted cleanly but showed no menu item.
  *
  * Click handling: menu items carry an obfuscated Kotlin Function0
  * (`Lq20/b;` in this build). Extension source cannot implement that
@@ -94,8 +101,6 @@ private object ChatMenuFingerprint : Fingerprint(
 private val PINNED_TYPES = listOf(
     FUNCTION0,
     "Ld51/cq;", // menu lambda; field CJ captures the state holder
-    "Lg13/d;", // state holder; field B is the conversation id wrapper
-    "Lf01/tn;", // id wrapper; field B is the id String
     "Le11/hh;", // menu item factory B0(...)
     "Lh25/bz;", // menu item type
     "Lh20/d;", // icon type; static field F is the icon catalog
@@ -153,35 +158,40 @@ val exportHandoffPatch = bytecodePatch(
             // finalization call instead of hard-coded.
             val builderRegister = finalize.instruction.registersUsed.first()
 
-            // Append the item just before finalization. Temporary registers
-            // t0..t5 are the factory arguments (label, icon, destructive,
-            // tag, onClick, mask 28 — the same mask as stock normal items),
-            // t6 is scratch. The conversation id is re-derived from `this`
-            // (p0, never overwritten): this.CJ -> Lg13/d;->B -> Lf01/tn;->B.
-            // No employee-flag test: the item shows for every user.
-            // Label is a plain string for now ("Export handoff"); localize
-            // later if North wants Arabic+English.
+            // Insert the item just before finalization, above the trailing
+            // divider + Delete (builder index size-2, clamped to 0), so it
+            // is visible without scrolling the menu. Explicit registers
+            // v0..v6 are dead at this point (live: v8 composer, builder,
+            // v37 header list) and mirror the stock Delete block exactly:
+            // v0 label, v1 icon, v2 destructive, v3 tag, v4 onClick,
+            // v5 mask 28 (same as stock normal items), v6 scratch. No
+            // temporary registers, no employee-flag test, and no null-id
+            // guard: the click captures the menu state holder (this.CJ,
+            // p0 is never overwritten) and resolves the conversation id
+            // lazily at tap time, so the item always shows. Label is a
+            // plain string for now ("Export handoff"); localize later if
+            // North wants Arabic+English.
             match.method.addInstructions(
                 finalize.index,
                 """
-                    iget-object t6, p0, Ld51/cq;->CJ:Ljava/lang/Object;
-                    check-cast t6, Lg13/d;
-                    iget-object t6, t6, Lg13/d;->B:Lf01/tn;
-                    iget-object t6, t6, Lf01/tn;->B:Ljava/lang/String;
-                    if-eqz t6, :handoff_skip
-                    new-instance t4, $HANDOFF_CLICK
-                    invoke-direct { t4, t6 }, $HANDOFF_CLICK-><init>(Ljava/lang/String;)V
-                    const-string t0, "Export handoff"
-                    sget-object t6, Lh20/d;->F:Lh20/c;
-                    iget-object t1, t6, Lh20/c;->D6:Lh20/d;
-                    const/4 t2, 0x0
-                    const/4 t3, 0x0
-                    const/16 t5, 0x1c
-                    invoke-static/range { t0 .. t5 }, Le11/hh;->B0(Ljava/lang/String;Lh20/d;ZLjava/lang/Object;Lq20/b;I)Lh25/bz;
-                    move-result-object t6
-                    invoke-virtual { v$builderRegister, t6 }, Lq05/d;->add(Ljava/lang/Object;)Z
-                    :handoff_skip
-                    nop
+                    iget-object v6, p0, Ld51/cq;->CJ:Ljava/lang/Object;
+                    new-instance v4, $HANDOFF_CLICK
+                    invoke-direct { v4, v6 }, $HANDOFF_CLICK-><init>(Ljava/lang/Object;)V
+                    const-string v0, "Export handoff"
+                    sget-object v6, Lh20/d;->F:Lh20/c;
+                    iget-object v1, v6, Lh20/c;->D6:Lh20/d;
+                    const/4 v2, 0x0
+                    const/4 v3, 0x0
+                    const/16 v5, 0x1c
+                    invoke-static/range { v0 .. v5 }, Le11/hh;->B0(Ljava/lang/String;Lh20/d;ZLjava/lang/Object;Lq20/b;I)Lh25/bz;
+                    move-result-object v6
+                    invoke-virtual { v$builderRegister }, Lq05/d;->B()I
+                    move-result v0
+                    add-int/lit8 v0, v0, -0x2
+                    if-gez v0, :handoff_insert
+                    const/4 v0, 0x0
+                    :handoff_insert
+                    invoke-virtual { v$builderRegister, v0, v6 }, Lq05/d;->add(ILjava/lang/Object;)V
                 """
             )
         }
