@@ -7,8 +7,8 @@ android {
 }
 
 dependencies {
-    // FileProvider only. Compile-time only: Claude ships AndroidX Core, so the
-    // class is present at runtime in the patched app and is not bundled here.
-    // APK recon must confirm this; if absent, switch to implementation().
-    compileOnly("androidx.core:core:1.13.1")
+    // No AndroidX dependency: in Claude 1.261222.19 AndroidX Core's
+    // FileProvider is R8-obfuscated to Lp7/d; and there is no
+    // androidx.core.content.FileProvider class at runtime, so the extension
+    // calls getUriForFile reflectively (see AndroidHandoffActions).
 }

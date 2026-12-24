@@ -3,11 +3,13 @@
 A [Morphe](https://morphe.software) patch for the Claude Android app
 (`com.anthropic.claude`) that adds a one-tap **Export handoff** action.
 
-> **Status: scaffold.** The exporter (capture buffer, Markdown renderer,
-> share/clipboard actions) is implemented and unit-tested, but the bytecode
-> hooks into Claude's UI are not wired yet — they need fingerprints from
-> decompiling the supported Claude build. Until then the patch applies as a
-> no-op and there is no usable release. Do not rely on it yet.
+> **Status: implemented, not yet device-tested.** The patch adds an
+> **Export handoff** item to the conversation overflow menu (not gated on
+> the employee/internal flag), reads the conversation from Claude's local
+> snapshot cache, and shares the Markdown file through Claude's own
+> FileProvider. It is pinned to Claude `1.261222.19` and fails loudly on a
+> build whose obfuscation differs. There is no release yet: CI build and
+> an on-device root-mount test still have to pass before relying on it.
 
 ## Why
 
