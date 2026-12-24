@@ -10,15 +10,14 @@ plugins {
     alias(libs.plugins.animalsniffer)
 }
 
-group = "app.template"
+group = "app.richomeless"
 
 patches {
-    // TODO: Update this section with your project details.
     about {
-        name = "UserXYZ Patches"
-        description = "Patches for apps I like"
-        source = "git@github.com:UserXYZ/morphe-patches.git"
-        author = "Awesome dev"
+        name = "Claude Handoff Patch"
+        description = "Export a full Claude session handoff (steps, tool requests and responses) to continue in another account"
+        source = "git@github.com:richomeless/claude-handoff-patch.git"
+        author = "richomeless"
         contact = "na"
         website = "na"
         license = "GPLv3"
