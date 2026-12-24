@@ -1,4 +1,4 @@
-rootProject.name = "morphe-patches-template"
+rootProject.name = "claude-handoff-patch"
 
 pluginManagement {
     repositories {
