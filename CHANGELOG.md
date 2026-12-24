@@ -1,3 +1,9 @@
+## [1.0.0-dev.4](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.3...v1.0.0-dev.4) (2026-12-24)
+
+### 🐛 Bug Fixes
+
+* save handoff export to Downloads ([030bd98](https://github.com/richomeless/claude-handoff-patch/commit/030bd9813fb8740fbf5fc0258798df9770b848ed))
+
 ## [1.0.0-dev.3](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.2...v1.0.0-dev.3) (2026-12-24)
 
 ### 🐛 Bug Fixes
