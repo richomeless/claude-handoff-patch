@@ -1,3 +1,9 @@
+## [1.0.0-dev.2](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.1...v1.0.0-dev.2) (2026-12-24)
+
+### 🐛 Bug Fixes
+
+* show Export handoff in conversation menu ([fce0bd6](https://github.com/richomeless/claude-handoff-patch/commit/fce0bd69ec7884ea161661ae91ea75fefbd7820c))
+
 ## 1.0.0-dev.1 (2026-12-24)
 
 ### ✨ New Features
