@@ -1,18 +1,19 @@
 package app.richomeless.patches.claude.handoff
 
-import app.morphe.patcher.Fingerprint
-import app.morphe.patcher.InstructionLocation
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.mutableClassDefBy
-import app.morphe.patcher.string
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.registersUsed
 import app.richomeless.patches.shared.Constants.COMPATIBILITY_CLAUDE
 import com.android.tools.smali.dexlib2.AccessFlags
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.iface.reference.StringReference
 
 /**
  * Adds a one-tap, fully local "Export handoff" item to the overflow menu of
@@ -27,10 +28,10 @@ import com.android.tools.smali.dexlib2.AccessFlags
  *
  * Hook (verified by static dex analysis of Claude 1.261224.19, see
  * MENU-HOOK.md in the project notes): the chat menu is built by a Compose
- * composable returning a List of menu entries. It is fingerprinted by its
- * pinned class/name plus the "change project" string, the menu item
- * factory call and the builder finalization call (see ChatMenuFingerprint
- * for why resource-id literals are not used). The new item
+ * composable returning a List of menu entries. It is resolved directly
+ * from its pinned class by name/signature and its instructions are
+ * scanned for anchors (see MENU_BUILDER_CLASS below for why the
+ * fingerprint matcher is not used). The new item
  * is appended to the same builder list in both arms of the Delete branch
  * (see the execute block: a single insertion before finalization was
  * jumped over by the Delete branch's goto in dev.1/dev.2, proven by
@@ -56,8 +57,8 @@ import com.android.tools.smali.dexlib2.AccessFlags
  * verified to exist before anything is injected; on any other build the
  * patch fails loudly instead of injecting references to missing classes.
  * The three exceptions are documented at PINNED_TYPES below.
- * Fingerprint/API shape follows the Morphe patcher documentation
- * (MorpheApp/morphe-patcher docs: fingerprinting + advanced APIs);
+ * Patcher API shape follows the Morphe patcher documentation
+ * (MorpheApp/morphe-patcher docs: advanced APIs) and local patch code;
  * the employee-gate pattern was attributed from ahmedyarub/morphe-patches
  * and re-derived on this build. No community patch code was copied.
  */
@@ -71,69 +72,66 @@ private const val FUNCTION0 = "Lq48/b;"
 
 /**
  * The chat overflow-menu builder composable: Ld51/cq;->H, private final
- * `(Object, Object)Object` in classes4.dex.
+ * `(Object, Object)Object` in classes4.dex, resolved directly instead of
+ * through the fingerprint matcher.
  *
- * Deliberately no resource-id literal filters. The previous fingerprint
- * (dev.5/dev.6) matched on the literal cluster 0x7f1414ce ("Untitled"),
- * 0x7f140c0c ("Conversation outline"), "change project", 0x7f140c0d
- * ("Copy conversation ID"), 0x7f140c0e ("Delete") and the finalization
- * call, and failed to match on device (Manager 2.12.0 / Patcher 2.9.1)
- * even though parsing the exact stock base APK proves those instructions
- * occur in Ld51/cq;->H in exactly that order (instruction indexes 35,
- * 512, 576, 680, 740, 756 of 764), with the declared access flags and
- * signature, and that the criteria match exactly one method in the whole
- * base. So something in the on-device patching environment (split merge /
- * resource handling / patcher indexing, cf. the classDefByOrNull misses
- * documented at PINNED_TYPES) does not see the base dex the way static
- * analysis does; the mechanism is unproven.
- *
- * This fingerprint therefore anchors only on things that cannot be
- * renumbered by resource merging: the pinned defining class and method
- * name (this patch only ever targets this one verified build, and the
- * guard below already proves classDefByOrNull finds Ld51/cq;), the plain
- * string "change project" (index 576), the last menu item factory call
+ * Why no fingerprint: three device tests (Manager 2.12.0 / Patcher
+ * 2.9.1) proved the matcher does not see this build the way static dex
+ * analysis does. dev.5's classDefByOrNull guard missed three types that
+ * are defined in the stock base; dev.6's resource-literal fingerprint
+ * failed to match although parsing the exact stock base proves the
+ * literals occur in Ld51/cq;->H in the declared order (indexes 35, 512,
+ * 576, 680, 740, 756 of 764) and match exactly one method in the whole
+ * base; dev.7's re-anchored fingerprint (definingClass/name, the plain
+ * string "change project", last factory call, last finalization call,
+ * also scan-verified unique) still failed to match. The exact mechanism
+ * (patcher class/method indexing vs. split-merge handling) is unproven,
+ * so this patch stops depending on the matcher: the guard below already
+ * proves classDefByOrNull finds Ld51/cq; on device, so the builder is
+ * taken straight from that class def by name + signature and its
+ * instructions are scanned for the same anchors the fingerprint used:
+ * string "change project" (index 576), last menu item factory call
  * Le01/d;->BM(...)Lh26/bz; (index 748, the Delete item: destructive flag
- * set, mask 16, unlike the normal items' mask 28), and the builder
- * finalization call Lq32/t;->J(List)Lq33/d; (index 756). Even without
- * definingClass/name, signature + access flags + these three filters in
- * order match exactly one method in the whole base (verified by scan).
+ * set, mask 16, unlike the normal items' mask 28), and builder
+ * finalization Lq32/t;->J(List)Lq33/d; (index 756). If resolution or
+ * any anchor fails, the PatchException carries diagnostics (candidate
+ * methods, instruction count, anchor indexes, pinned-type presence) so
+ * one device test returns decisive evidence instead of a bare
+ * "failed to match".
  */
-private object ChatMenuFingerprint : Fingerprint(
-    definingClass = "Ld51/cq;",
-    name = "H",
-    accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.FINAL),
-    returnType = "Ljava/lang/Object;",
-    parameters = listOf("Ljava/lang/Object;", "Ljava/lang/Object;"),
-    filters = listOf(
-        string("change project"),
-        // Last menu item factory call is the Delete item; it anchors the
-        // Delete-branch injection point (guard is 17 instructions before
-        // it, see execute block).
-        methodCall(
-            definingClass = "Le01/d;",
-            name = "BM",
-            parameters = listOf(
-                "Ljava/lang/String;",
-                "Lh21/d;",
-                "Z",
-                "Ljava/lang/String;",
-                "Lq48/b;",
-                "I"
-            ),
-            returnType = "Lh26/bz;",
-            location = InstructionLocation.MatchAfterLast()
-        ),
-        // Builder finalization: Lq32/t;->J(List)Lq33/d; — its last
-        // occurrence anchors the else-branch injection point.
-        methodCall(
-            definingClass = "Lq32/t;",
-            name = "J",
-            parameters = listOf("Ljava/util/List;"),
-            returnType = "Lq33/d;",
-            location = InstructionLocation.MatchAfterLast()
-        )
-    )
-)
+private const val MENU_BUILDER_CLASS = "Ld51/cq;"
+private const val MENU_BUILDER_NAME = "H"
+private const val MENU_FACTORY_CLASS = "Le01/d;"
+private const val MENU_FACTORY_NAME = "BM"
+private const val MENU_FINALIZE_CLASS = "Lq32/t;"
+private const val MENU_FINALIZE_NAME = "J"
+
+/** Indexes of instructions whose method reference matches class + name. */
+private fun methodCallIndexes(
+    instructions: List<Instruction>,
+    definingClass: String,
+    name: String
+): List<Int> = instructions.indices.filter { index ->
+    val reference = (instructions[index] as? ReferenceInstruction)?.reference
+        as? MethodReference
+    reference != null &&
+        reference.definingClass == definingClass &&
+        reference.name == name
+}
+
+/** Indexes of exact-signature factory/finalization calls, for diagnostics. */
+private fun exactCallIndexes(
+    instructions: List<Instruction>,
+    definingClass: String,
+    name: String,
+    parameters: List<String>,
+    returnType: String
+): List<Int> = methodCallIndexes(instructions, definingClass, name).filter { index ->
+    val reference = (instructions[index] as ReferenceInstruction).reference
+        as MethodReference
+    reference.parameterTypes.map { it.toString() } == parameters &&
+        reference.returnType == returnType
+}
 
 /**
  * Pinned obfuscated types the injection references (1.261224.19) that are
@@ -150,8 +148,8 @@ private object ChatMenuFingerprint : Fingerprint(
  * Manager 2.12.0 / Patcher 2.9.1, dev.5) classDefByOrNull returned null
  * for exactly these three while finding every type below, failing the
  * patch on the correct build. The lookup is therefore not a reliable
- * existence test for them; the fingerprint match plus the checks below
- * still pin the build, and the injected smali only references these
+ * existence test for them; the direct builder resolution plus the
+ * checks below still pin the build, and the injected smali only references these
  * types the same way the stock menu code already does.
  */
 private val PINNED_TYPES = listOf(
@@ -206,79 +204,160 @@ val exportHandoffPatch = bytecodePatch(
             }
         }
 
-        ChatMenuFingerprint.let { match ->
-            val finalize = match.instructionMatches.last()
-            // Builder list register (v9 in 1.261224.19), derived from the
-            // finalization call instead of hard-coded.
-            val builderRegister = finalize.instruction.registersUsed.first()
-
-            // Root cause of the missing item in v1.0.0-dev.1/dev.2,
-            // proven by diffing the on-device patched APK against stock:
-            // the injection sat immediately before builder finalization,
-            // but the Delete branch ends with `goto finalization`, and
-            // the patcher retargets that goto to the finalization
-            // instruction itself — jumping straight over the injected
-            // block. Whenever Delete is present (the normal case) the
-            // item was never added; only the no-Delete fall-through path
-            // executed it. Inserting before the Delete guard does not
-            // help either: every path reaches that guard via a goto,
-            // which would likewise skip an insertion placed there.
-            //
-            // Fix: insert the same append block into BOTH branches, at
-            // points reached by fall-through, so exactly one copy runs:
-            //  1. right after the Delete guard `if-eqz v33, else`
-            //     (instruction 731 in 1.261224.19, 17 instructions before
-            //     the Delete item factory call at 748 that the fingerprint
-            //     anchors on, and 9 before the Delete label literal at
-            //     740), so the item lands above the divider +
-            //     Delete that this branch then appends;
-            //  2. immediately before finalization (the else branch's
-            //     fall-through), appending last when there is no Delete.
-            // Explicit registers v0..v6 mirror the stock Delete block:
-            // v0 label, v1 icon, v2 destructive, v3 tag, v4 onClick,
-            // v5 mask 28 (same as stock normal items), v6 scratch.
-            // v6 holds the divider singleton (Lh26/c2;->CK) that the
-            // Delete branch appends after insertion point 1, and v4 is
-            // reused by the Delete block, so the block restores both
-            // (v6 divider, v4 icon catalog from Lh21/d;->F) before
-            // returning. No employee
-            // flag test and no null-id guard: the click captures the
-            // menu state holder (this.CJ, p0 is never overwritten) and
-            // resolves the conversation id lazily at tap time. Label is
-            // a plain string for now ("Export handoff").
-            // instructionMatches[1] is the Delete item factory call
-            // (index 748); the Delete guard `if-eqz v33` is 17
-            // instructions before it (index 731), verified against the
-            // stock instruction stream.
-            val deleteFactory = match.instructionMatches[1]
-            val deleteGuardIndex = deleteFactory.index - 17
-            if (deleteGuardIndex < 0 || deleteGuardIndex >= finalize.index) {
-                throw PatchException(
-                    "Export handoff: Delete guard not found before Delete item; " +
-                        "build differs from Claude 1.261224.19"
-                )
-            }
-
-            val appendItem = """
-                iget-object v6, p0, Ld51/cq;->CJ:Ljava/lang/Object;
-                new-instance v4, $HANDOFF_CLICK
-                invoke-direct { v4, v6 }, $HANDOFF_CLICK-><init>(Ljava/lang/Object;)V
-                const-string v0, "Export handoff"
-                sget-object v6, Lh21/d;->F:Lh21/c;
-                iget-object v1, v6, Lh21/c;->D6:Lh21/d;
-                const/4 v2, 0x0
-                const/4 v3, 0x0
-                const/16 v5, 0x1c
-                invoke-static/range { v0 .. v5 }, Le01/d;->BM(Ljava/lang/String;Lh21/d;ZLjava/lang/String;Lq48/b;I)Lh26/bz;
-                move-result-object v0
-                sget-object v4, Lh21/d;->F:Lh21/c;
-                sget-object v6, Lh26/c2;->CK:Lh26/c2;
-                invoke-virtual { v$builderRegister, v0 }, Lq33/d;->add(Ljava/lang/Object;)Z
-            """
-
-            // Later index first so the earlier index stays valid.
-            match.method.addInstructions(finalize.index, appendItem)
-            match.method.addInstructions(deleteGuardIndex + 1, appendItem)
+        // Resolve the menu builder directly from its pinned class def
+        // (see MENU_BUILDER_CLASS for why the fingerprint matcher is not
+        // used). Every failure below throws with diagnostics North can
+        // paste back: candidate methods, instruction count, anchor
+        // indexes, and pinned-type presence in the patcher index.
+        fun diagnostics(detail: String): String {
+            val presence = (PINNED_TYPES + listOf(FUNCTION0, "Lh26/bz;", "Lh26/c2;"))
+                .joinToString(", ") { "$it=${classDefByOrNull(it) != null}" }
+            return "Export handoff: $detail [pinned presence: $presence]"
         }
+
+        val menuClass = mutableClassDefBy(MENU_BUILDER_CLASS)
+        val signatureCandidates = menuClass.methods.filter { method ->
+            method.returnType == "Ljava/lang/Object;" &&
+                method.parameterTypes.map { it.toString() } ==
+                listOf("Ljava/lang/Object;", "Ljava/lang/Object;")
+        }
+        val candidates = signatureCandidates.filter { it.name == MENU_BUILDER_NAME }
+        if (candidates.size != 1) {
+            val described = signatureCandidates.joinToString(", ") { method ->
+                "${method.name} flags=0x${Integer.toHexString(method.accessFlags)}"
+            }
+            throw PatchException(
+                diagnostics(
+                    "expected exactly one $MENU_BUILDER_CLASS->$MENU_BUILDER_NAME" +
+                        "(Object,Object)Object, found ${candidates.size}; " +
+                        "(Object,Object)Object methods in class: [$described]"
+                )
+            )
+        }
+        val menuMethod = candidates.single()
+        val instructions = menuMethod.implementation?.instructions?.toList()
+            ?: throw PatchException(
+                diagnostics(
+                    "$MENU_BUILDER_CLASS->$MENU_BUILDER_NAME has no implementation; " +
+                        "flags=0x${Integer.toHexString(menuMethod.accessFlags)}"
+                )
+            )
+
+        // Anchors, in stock order: "change project" string (576), last
+        // factory call BM (748, the Delete item), last finalization
+        // call J (756). Exact-signature indexes are recorded for
+        // diagnostics; the anchors themselves match on class + name so
+        // a reference-signature indexing quirk cannot fail the patch
+        // the way the fingerprint filters did.
+        val stringIndex = instructions.indexOfFirst { instruction ->
+            ((instruction as? ReferenceInstruction)?.reference as? StringReference)
+                ?.string == "change project"
+        }
+        val factoryIndexes = methodCallIndexes(
+            instructions, MENU_FACTORY_CLASS, MENU_FACTORY_NAME
+        )
+        val finalizeIndexes = methodCallIndexes(
+            instructions, MENU_FINALIZE_CLASS, MENU_FINALIZE_NAME
+        )
+        val exactFactoryIndexes = exactCallIndexes(
+            instructions, MENU_FACTORY_CLASS, MENU_FACTORY_NAME,
+            listOf(
+                "Ljava/lang/String;", "Lh21/d;", "Z",
+                "Ljava/lang/String;", FUNCTION0, "I"
+            ),
+            "Lh26/bz;"
+        )
+        val exactFinalizeIndexes = exactCallIndexes(
+            instructions, MENU_FINALIZE_CLASS, MENU_FINALIZE_NAME,
+            listOf("Ljava/util/List;"), "Lq33/d;"
+        )
+        val deleteFactoryIndex = factoryIndexes.lastOrNull() ?: -1
+        val finalizeIndex = finalizeIndexes.lastOrNull() ?: -1
+        // Delete guard `if-eqz v33` is 17 instructions before the
+        // Delete item factory call (731 vs 748), verified against the
+        // stock instruction stream.
+        val deleteGuardIndex = deleteFactoryIndex - 17
+        val anchorsValid = stringIndex >= 0 &&
+            deleteFactoryIndex > stringIndex &&
+            finalizeIndex > deleteFactoryIndex &&
+            deleteGuardIndex > stringIndex &&
+            instructions[deleteGuardIndex].opcode == Opcode.IF_EQZ
+        if (!anchorsValid) {
+            throw PatchException(
+                diagnostics(
+                    "menu builder anchors not found in expected shape; " +
+                        "method=$MENU_BUILDER_CLASS->$MENU_BUILDER_NAME " +
+                        "flags=0x${Integer.toHexString(menuMethod.accessFlags)} " +
+                        "instructions=${instructions.size} " +
+                        "stringIndex=$stringIndex " +
+                        "factoryIndexes=$factoryIndexes " +
+                        "exactFactoryIndexes=$exactFactoryIndexes " +
+                        "finalizeIndexes=$finalizeIndexes " +
+                        "exactFinalizeIndexes=$exactFinalizeIndexes " +
+                        "deleteGuardIndex=$deleteGuardIndex " +
+                        "guardOpcode=" +
+                        (instructions.getOrNull(deleteGuardIndex)?.opcode
+                            ?.toString() ?: "none")
+                )
+            )
+        }
+
+        // Builder list register (v9 in 1.261224.19), derived from the
+        // finalization call instead of hard-coded.
+        val builderRegister = instructions[finalizeIndex].registersUsed.first()
+
+        // Root cause of the missing item in v1.0.0-dev.1/dev.2,
+        // proven by diffing the on-device patched APK against stock:
+        // the injection sat immediately before builder finalization,
+        // but the Delete branch ends with `goto finalization`, and
+        // the patcher retargets that goto to the finalization
+        // instruction itself — jumping straight over the injected
+        // block. Whenever Delete is present (the normal case) the
+        // item was never added; only the no-Delete fall-through path
+        // executed it. Inserting before the Delete guard does not
+        // help either: every path reaches that guard via a goto,
+        // which would likewise skip an insertion placed there.
+        //
+        // Fix: insert the same append block into BOTH branches, at
+        // points reached by fall-through, so exactly one copy runs:
+        //  1. right after the Delete guard `if-eqz v33, else`
+        //     (instruction 731 in 1.261224.19, 17 instructions before
+        //     the Delete item factory call at 748, and 9 before the
+        //     Delete label literal at 740), so the item lands above
+        //     the divider + Delete that this branch then appends;
+        //  2. immediately before finalization (the else branch's
+        //     fall-through), appending last when there is no Delete.
+        // Explicit registers v0..v6 mirror the stock Delete block:
+        // v0 label, v1 icon, v2 destructive, v3 tag, v4 onClick,
+        // v5 mask 28 (same as stock normal items), v6 scratch.
+        // v6 holds the divider singleton (Lh26/c2;->CK) that the
+        // Delete branch appends after insertion point 1, and v4 is
+        // reused by the Delete block, so the block restores both
+        // (v6 divider, v4 icon catalog from Lh21/d;->F) before
+        // returning. No employee
+        // flag test and no null-id guard: the click captures the
+        // menu state holder (this.CJ, p0 is never overwritten) and
+        // resolves the conversation id lazily at tap time. Label is
+        // a plain string for now ("Export handoff").
+        val appendItem = """
+            iget-object v6, p0, Ld51/cq;->CJ:Ljava/lang/Object;
+            new-instance v4, $HANDOFF_CLICK
+            invoke-direct { v4, v6 }, $HANDOFF_CLICK-><init>(Ljava/lang/Object;)V
+            const-string v0, "Export handoff"
+            sget-object v6, Lh21/d;->F:Lh21/c;
+            iget-object v1, v6, Lh21/c;->D6:Lh21/d;
+            const/4 v2, 0x0
+            const/4 v3, 0x0
+            const/16 v5, 0x1c
+            invoke-static/range { v0 .. v5 }, Le01/d;->BM(Ljava/lang/String;Lh21/d;ZLjava/lang/String;Lq48/b;I)Lh26/bz;
+            move-result-object v0
+            sget-object v4, Lh21/d;->F:Lh21/c;
+            sget-object v6, Lh26/c2;->CK:Lh26/c2;
+            invoke-virtual { v$builderRegister, v0 }, Lq33/d;->add(Ljava/lang/Object;)Z
+        """
+
+        // Later index first so the earlier index stays valid.
+        menuMethod.addInstructions(finalizeIndex, appendItem)
+        menuMethod.addInstructions(deleteGuardIndex + 1, appendItem)
     }
 }
