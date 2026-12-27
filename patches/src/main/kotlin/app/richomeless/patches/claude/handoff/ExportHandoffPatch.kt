@@ -3,7 +3,6 @@ package app.richomeless.patches.claude.handoff
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.InstructionLocation
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
-import app.morphe.patcher.literal
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
@@ -28,9 +27,10 @@ import com.android.tools.smali.dexlib2.AccessFlags
  *
  * Hook (verified by static dex analysis of Claude 1.261224.19, see
  * MENU-HOOK.md in the project notes): the chat menu is built by a Compose
- * composable returning a List of menu entries. It is fingerprinted by the
- * resource-id cluster that co-occurs only there ("Untitled" fallback,
- * "Conversation outline", "Copy conversation ID", "Delete"). The new item
+ * composable returning a List of menu entries. It is fingerprinted by its
+ * pinned class/name plus the "change project" string, the menu item
+ * factory call and the builder finalization call (see ChatMenuFingerprint
+ * for why resource-id literals are not used). The new item
  * is appended to the same builder list in both arms of the Delete branch
  * (see the execute block: a single insertion before finalization was
  * jumped over by the Delete branch's goto in dev.1/dev.2, proven by
@@ -70,22 +70,59 @@ private const val HANDOFF_CLICK =
 private const val FUNCTION0 = "Lq48/b;"
 
 /**
- * The chat overflow-menu builder composable: private final
- * `(Object, Object)Object`, containing the unique resource-id cluster
- * 0x7f1414ce ("Untitled"), 0x7f140c0c ("Conversation outline"),
- * 0x7f140c0d ("Copy conversation ID"), 0x7f140c0e ("Delete"), the plain
- * string "change project", and ending with the builder finalization call.
+ * The chat overflow-menu builder composable: Ld51/cq;->H, private final
+ * `(Object, Object)Object` in classes4.dex.
+ *
+ * Deliberately no resource-id literal filters. The previous fingerprint
+ * (dev.5/dev.6) matched on the literal cluster 0x7f1414ce ("Untitled"),
+ * 0x7f140c0c ("Conversation outline"), "change project", 0x7f140c0d
+ * ("Copy conversation ID"), 0x7f140c0e ("Delete") and the finalization
+ * call, and failed to match on device (Manager 2.12.0 / Patcher 2.9.1)
+ * even though parsing the exact stock base APK proves those instructions
+ * occur in Ld51/cq;->H in exactly that order (instruction indexes 35,
+ * 512, 576, 680, 740, 756 of 764), with the declared access flags and
+ * signature, and that the criteria match exactly one method in the whole
+ * base. So something in the on-device patching environment (split merge /
+ * resource handling / patcher indexing, cf. the classDefByOrNull misses
+ * documented at PINNED_TYPES) does not see the base dex the way static
+ * analysis does; the mechanism is unproven.
+ *
+ * This fingerprint therefore anchors only on things that cannot be
+ * renumbered by resource merging: the pinned defining class and method
+ * name (this patch only ever targets this one verified build, and the
+ * guard below already proves classDefByOrNull finds Ld51/cq;), the plain
+ * string "change project" (index 576), the last menu item factory call
+ * Le01/d;->BM(...)Lh26/bz; (index 748, the Delete item: destructive flag
+ * set, mask 16, unlike the normal items' mask 28), and the builder
+ * finalization call Lq32/t;->J(List)Lq33/d; (index 756). Even without
+ * definingClass/name, signature + access flags + these three filters in
+ * order match exactly one method in the whole base (verified by scan).
  */
 private object ChatMenuFingerprint : Fingerprint(
+    definingClass = "Ld51/cq;",
+    name = "H",
     accessFlags = listOf(AccessFlags.PRIVATE, AccessFlags.FINAL),
     returnType = "Ljava/lang/Object;",
     parameters = listOf("Ljava/lang/Object;", "Ljava/lang/Object;"),
     filters = listOf(
-        literal(0x7f1414ce),
-        literal(0x7f140c0c),
         string("change project"),
-        literal(0x7f140c0d),
-        literal(0x7f140c0e),
+        // Last menu item factory call is the Delete item; it anchors the
+        // Delete-branch injection point (guard is 17 instructions before
+        // it, see execute block).
+        methodCall(
+            definingClass = "Le01/d;",
+            name = "BM",
+            parameters = listOf(
+                "Ljava/lang/String;",
+                "Lh21/d;",
+                "Z",
+                "Ljava/lang/String;",
+                "Lq48/b;",
+                "I"
+            ),
+            returnType = "Lh26/bz;",
+            location = InstructionLocation.MatchAfterLast()
+        ),
         // Builder finalization: Lq32/t;->J(List)Lq33/d; — its last
         // occurrence anchors the else-branch injection point.
         methodCall(
@@ -190,8 +227,10 @@ val exportHandoffPatch = bytecodePatch(
             // Fix: insert the same append block into BOTH branches, at
             // points reached by fall-through, so exactly one copy runs:
             //  1. right after the Delete guard `if-eqz v33, else`
-            //     (9 instructions before the Delete label literal in
-            //     1.261224.19), so the item lands above the divider +
+            //     (instruction 731 in 1.261224.19, 17 instructions before
+            //     the Delete item factory call at 748 that the fingerprint
+            //     anchors on, and 9 before the Delete label literal at
+            //     740), so the item lands above the divider +
             //     Delete that this branch then appends;
             //  2. immediately before finalization (the else branch's
             //     fall-through), appending last when there is no Delete.
@@ -207,11 +246,15 @@ val exportHandoffPatch = bytecodePatch(
             // menu state holder (this.CJ, p0 is never overwritten) and
             // resolves the conversation id lazily at tap time. Label is
             // a plain string for now ("Export handoff").
-            val deleteLiteral = match.instructionMatches[4]
-            val deleteGuardIndex = deleteLiteral.index - 9
+            // instructionMatches[1] is the Delete item factory call
+            // (index 748); the Delete guard `if-eqz v33` is 17
+            // instructions before it (index 731), verified against the
+            // stock instruction stream.
+            val deleteFactory = match.instructionMatches[1]
+            val deleteGuardIndex = deleteFactory.index - 17
             if (deleteGuardIndex < 0 || deleteGuardIndex >= finalize.index) {
                 throw PatchException(
-                    "Export handoff: Delete guard not found before Delete label; " +
+                    "Export handoff: Delete guard not found before Delete item; " +
                         "build differs from Claude 1.261224.19"
                 )
             }
