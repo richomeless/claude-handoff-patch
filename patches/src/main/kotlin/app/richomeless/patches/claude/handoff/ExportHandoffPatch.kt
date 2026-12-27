@@ -52,9 +52,10 @@ import com.android.tools.smali.dexlib2.AccessFlags
  * rewritten by the patcher). `invoke()` calls the extension export entry
  * and returns `kotlin.Unit`.
  *
- * All obfuscated names below are pinned to Claude 1.261224.19 and are
+ * All obfuscated names below are pinned to Claude 1.261224.19. Most are
  * verified to exist before anything is injected; on any other build the
  * patch fails loudly instead of injecting references to missing classes.
+ * The three exceptions are documented at PINNED_TYPES below.
  * Fingerprint/API shape follows the Morphe patcher documentation
  * (MorpheApp/morphe-patcher docs: fingerprinting + advanced APIs);
  * the employee-gate pattern was attributed from ahmedyarub/morphe-patches
@@ -97,16 +98,31 @@ private object ChatMenuFingerprint : Fingerprint(
     )
 )
 
-/** Pinned obfuscated types/fields the injection references (1.261224.19). */
+/**
+ * Pinned obfuscated types the injection references (1.261224.19) that are
+ * existence-checked via classDefByOrNull before injecting.
+ *
+ * Deliberately NOT in this list: FUNCTION0 (Lq48/b;), the menu item type
+ * (Lh26/bz;) and the divider singleton type (Lh26/c2;). All three ARE
+ * defined in the stock base APK (Lq48/b; and Lh26/bz; in classes2.dex,
+ * Lh26/c2; in classes5.dex, verified by parsing class_defs of the exact
+ * 1.261224.19 base), and the stock menu code in classes4.dex itself
+ * references all three (factory Le01/d;->BM(String,Lh21/d;,Z,String,
+ * Lq48/b;,I)Lh26/bz; and field Lh26/c2;->CK:Lh26/c2;), so they resolve
+ * at runtime wherever the stock menu works. But on device (Morphe
+ * Manager 2.12.0 / Patcher 2.9.1, dev.5) classDefByOrNull returned null
+ * for exactly these three while finding every type below, failing the
+ * patch on the correct build. The lookup is therefore not a reliable
+ * existence test for them; the fingerprint match plus the checks below
+ * still pin the build, and the injected smali only references these
+ * types the same way the stock menu code already does.
+ */
 private val PINNED_TYPES = listOf(
-    FUNCTION0,
     "Ld51/cq;", // menu lambda; field CJ captures the state holder
     "Le01/d;", // menu item factory BM(...)
-    "Lh26/bz;", // menu item type
     "Lh21/d;", // icon type; static field F is the icon catalog
     "Lh21/c;", // icon catalog; field D6 is the copy icon
     "Lq33/d;", // builder list; add(Object)Z
-    "Lh26/c2;", // divider singleton CK, held in v6 at the Delete branch
     "Lkotlin/Unit;"
 )
 
