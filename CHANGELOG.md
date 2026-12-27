@@ -1,3 +1,9 @@
+## [1.0.0-dev.9](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.8...v1.0.0-dev.9) (2026-12-27)
+
+### 🚀 Updated App Support
+
+* support Claude 1.261225.19 ([0acf789](https://github.com/richomeless/claude-handoff-patch/commit/0acf7894f73157a9761e14eba5910916dac3a683))
+
 ## [1.0.0-dev.8](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.7...v1.0.0-dev.8) (2026-12-27)
 
 ### 🐛 Bug Fixes
