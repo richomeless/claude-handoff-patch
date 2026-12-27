@@ -1,3 +1,9 @@
+## [1.0.0-dev.7](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.6...v1.0.0-dev.7) (2026-12-27)
+
+### 🐛 Bug Fixes
+
+* anchor menu fingerprint without resource literals on Claude 1.261224.19 ([ddb5b2e](https://github.com/richomeless/claude-handoff-patch/commit/ddb5b2e35f628963fff76fe75ba274e95071017a))
+
 ## [1.0.0-dev.6](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.5...v1.0.0-dev.6) (2026-12-27)
 
 ### 🐛 Bug Fixes
