@@ -8,7 +8,7 @@ A [Morphe](https://morphe.software) patch for the Claude Android app
 > reads the conversation from Claude's local snapshot cache, and saves the
 > Markdown file automatically to the Downloads folder (no share sheet),
 > with a toast confirming the saved file name. It is pinned to Claude
-> `1.261222.19` and fails loudly on a build whose obfuscation differs.
+> `1.261224.19` and fails loudly on a build whose obfuscation differs.
 > Device-verified on 2026-12-24 via root mount: in v1.0.0-dev.3 the menu
 > item appeared and tapping it produced the handoff `.md` (through the
 > share sheet); the automatic Downloads save replaces the share sheet in
@@ -43,8 +43,10 @@ Android users/profiles.
 
 ## Supported version
 
-- Claude `1.261222.19` (minSdk 32). Claude is heavily R8-obfuscated, so only
-  verified versions are declared compatible; expect a patch update per
+- Claude `1.261224.19` (minSdk 32). The previous target `1.261222.19`
+  is no longer supported: every pinned obfuscated name shifted in the
+  `1.261224.19` release, so the patch now targets that build only.
+  Claude is heavily R8-obfuscated, so only verified versions are declared compatible; expect a patch update per
   Claude release. Play delivers Claude as split APKs (base +
   `split_config.arm64_v8a` + `split_config.xxhdpi` on the reference device)
   — give Morphe the splits bundled as an `.apks` file.
