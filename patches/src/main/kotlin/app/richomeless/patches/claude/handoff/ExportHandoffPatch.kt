@@ -21,12 +21,12 @@ import com.android.tools.smali.dexlib2.AccessFlags
  * Claude's local snapshot cache (`conversation_snapshots.db`), renders the
  * full chronological log (user/assistant text, step titles + summaries,
  * loaded skills, failures, and every tool Request with its full Response)
- * as Markdown, and opens the share sheet — so a second Claude account can
+ * as Markdown, and saves it straight to Downloads — so a second Claude account can
  * attach the file and continue the work after the first account's quota
  * runs out. No network, no quota use. Claude Code cloud-session export is
  * a separate menu/data path and is not covered yet.
  *
- * Hook (verified by static dex analysis of Claude 1.261222.19, see
+ * Hook (verified by static dex analysis of Claude 1.261224.19, see
  * MENU-HOOK.md in the project notes): the chat menu is built by a Compose
  * composable returning a List of menu entries. It is fingerprinted by the
  * resource-id cluster that co-occurs only there ("Untitled" fallback,
@@ -44,7 +44,7 @@ import com.android.tools.smali.dexlib2.AccessFlags
  * block) instead of temporary registers.
  *
  * Click handling: menu items carry an obfuscated Kotlin Function0
- * (`Lq20/b;` in this build). Extension source cannot implement that
+ * (`Lq48/b;` in this build). Extension source cannot implement that
  * interface at compile time, so the extension ships a plain
  * `HandoffClick` class and this patch adds the obfuscated interface plus a
  * generated `invoke()` method to it at patch time (extension classes are
@@ -52,7 +52,7 @@ import com.android.tools.smali.dexlib2.AccessFlags
  * rewritten by the patcher). `invoke()` calls the extension export entry
  * and returns `kotlin.Unit`.
  *
- * All obfuscated names below are pinned to Claude 1.261222.19 and are
+ * All obfuscated names below are pinned to Claude 1.261224.19 and are
  * verified to exist before anything is injected; on any other build the
  * patch fails loudly instead of injecting references to missing classes.
  * Fingerprint/API shape follows the Morphe patcher documentation
@@ -66,13 +66,13 @@ private const val HANDOFF_CLICK =
     "Lapp/richomeless/claudehandoff/extension/HandoffClick;"
 
 /** Obfuscated Kotlin Function0 interface carried by menu items. */
-private const val FUNCTION0 = "Lq20/b;"
+private const val FUNCTION0 = "Lq48/b;"
 
 /**
  * The chat overflow-menu builder composable: private final
  * `(Object, Object)Object`, containing the unique resource-id cluster
- * 0x7f1414d5 ("Untitled"), 0x7f140c19 ("Conversation outline"),
- * 0x7f140c1a ("Copy conversation ID"), 0x7f140c1b ("Delete"), the plain
+ * 0x7f1414ce ("Untitled"), 0x7f140c0c ("Conversation outline"),
+ * 0x7f140c0d ("Copy conversation ID"), 0x7f140c0e ("Delete"), the plain
  * string "change project", and ending with the builder finalization call.
  */
 private object ChatMenuFingerprint : Fingerprint(
@@ -80,32 +80,33 @@ private object ChatMenuFingerprint : Fingerprint(
     returnType = "Ljava/lang/Object;",
     parameters = listOf("Ljava/lang/Object;", "Ljava/lang/Object;"),
     filters = listOf(
-        literal(0x7f1414d5),
-        literal(0x7f140c19),
+        literal(0x7f1414ce),
+        literal(0x7f140c0c),
         string("change project"),
-        literal(0x7f140c1a),
-        literal(0x7f140c1b),
-        // Builder finalization: Lq04/v;->J(List)Lq05/d; — its last
+        literal(0x7f140c0d),
+        literal(0x7f140c0e),
+        // Builder finalization: Lq32/t;->J(List)Lq33/d; — its last
         // occurrence anchors the else-branch injection point.
         methodCall(
-            definingClass = "Lq04/v;",
+            definingClass = "Lq32/t;",
             name = "J",
             parameters = listOf("Ljava/util/List;"),
-            returnType = "Lq05/d;",
+            returnType = "Lq33/d;",
             location = InstructionLocation.MatchAfterLast()
         )
     )
 )
 
-/** Pinned obfuscated types/fields the injection references (1.261222.19). */
+/** Pinned obfuscated types/fields the injection references (1.261224.19). */
 private val PINNED_TYPES = listOf(
     FUNCTION0,
     "Ld51/cq;", // menu lambda; field CJ captures the state holder
-    "Le11/hh;", // menu item factory B0(...)
-    "Lh25/bz;", // menu item type
-    "Lh20/d;", // icon type; static field F is the icon catalog
-    "Lh20/c;", // icon catalog; field D6 is the copy icon
-    "Lq05/d;", // builder list; add(Object)Z
+    "Le01/d;", // menu item factory BM(...)
+    "Lh26/bz;", // menu item type
+    "Lh21/d;", // icon type; static field F is the icon catalog
+    "Lh21/c;", // icon catalog; field D6 is the copy icon
+    "Lq33/d;", // builder list; add(Object)Z
+    "Lh26/c2;", // divider singleton CK, held in v6 at the Delete branch
     "Lkotlin/Unit;"
 )
 
@@ -127,7 +128,7 @@ val exportHandoffPatch = bytecodePatch(
         val missing = PINNED_TYPES.filter { classDefByOrNull(it) == null }
         if (missing.isNotEmpty()) {
             throw PatchException(
-                "Export handoff: pinned Claude 1.261222.19 types not found: $missing"
+                "Export handoff: pinned Claude 1.261224.19 types not found: $missing"
             )
         }
 
@@ -154,7 +155,7 @@ val exportHandoffPatch = bytecodePatch(
 
         ChatMenuFingerprint.let { match ->
             val finalize = match.instructionMatches.last()
-            // Builder list register (v9 in 1.261222.19), derived from the
+            // Builder list register (v9 in 1.261224.19), derived from the
             // finalization call instead of hard-coded.
             val builderRegister = finalize.instruction.registersUsed.first()
 
@@ -174,16 +175,18 @@ val exportHandoffPatch = bytecodePatch(
             // points reached by fall-through, so exactly one copy runs:
             //  1. right after the Delete guard `if-eqz v33, else`
             //     (9 instructions before the Delete label literal in
-            //     1.261222.19), so the item lands above the divider +
+            //     1.261224.19), so the item lands above the divider +
             //     Delete that this branch then appends;
             //  2. immediately before finalization (the else branch's
             //     fall-through), appending last when there is no Delete.
             // Explicit registers v0..v6 mirror the stock Delete block:
             // v0 label, v1 icon, v2 destructive, v3 tag, v4 onClick,
             // v5 mask 28 (same as stock normal items), v6 scratch.
-            // v4 normally holds the icon catalog and the Delete block
-            // still reads it after insertion point 1, so the block
-            // restores v4 from Lh20/d;->F before returning. No employee
+            // v6 holds the divider singleton (Lh26/c2;->CK) that the
+            // Delete branch appends after insertion point 1, and v4 is
+            // reused by the Delete block, so the block restores both
+            // (v6 divider, v4 icon catalog from Lh21/d;->F) before
+            // returning. No employee
             // flag test and no null-id guard: the click captures the
             // menu state holder (this.CJ, p0 is never overwritten) and
             // resolves the conversation id lazily at tap time. Label is
@@ -193,7 +196,7 @@ val exportHandoffPatch = bytecodePatch(
             if (deleteGuardIndex < 0 || deleteGuardIndex >= finalize.index) {
                 throw PatchException(
                     "Export handoff: Delete guard not found before Delete label; " +
-                        "build differs from Claude 1.261222.19"
+                        "build differs from Claude 1.261224.19"
                 )
             }
 
@@ -202,15 +205,16 @@ val exportHandoffPatch = bytecodePatch(
                 new-instance v4, $HANDOFF_CLICK
                 invoke-direct { v4, v6 }, $HANDOFF_CLICK-><init>(Ljava/lang/Object;)V
                 const-string v0, "Export handoff"
-                sget-object v6, Lh20/d;->F:Lh20/c;
-                iget-object v1, v6, Lh20/c;->D6:Lh20/d;
+                sget-object v6, Lh21/d;->F:Lh21/c;
+                iget-object v1, v6, Lh21/c;->D6:Lh21/d;
                 const/4 v2, 0x0
                 const/4 v3, 0x0
                 const/16 v5, 0x1c
-                invoke-static/range { v0 .. v5 }, Le11/hh;->B0(Ljava/lang/String;Lh20/d;ZLjava/lang/Object;Lq20/b;I)Lh25/bz;
-                move-result-object v6
-                sget-object v4, Lh20/d;->F:Lh20/c;
-                invoke-virtual { v$builderRegister, v6 }, Lq05/d;->add(Ljava/lang/Object;)Z
+                invoke-static/range { v0 .. v5 }, Le01/d;->BM(Ljava/lang/String;Lh21/d;ZLjava/lang/String;Lq48/b;I)Lh26/bz;
+                move-result-object v0
+                sget-object v4, Lh21/d;->F:Lh21/c;
+                sget-object v6, Lh26/c2;->CK:Lh26/c2;
+                invoke-virtual { v$builderRegister, v0 }, Lq33/d;->add(Ljava/lang/Object;)Z
             """
 
             // Later index first so the earlier index stays valid.
