@@ -1,12 +1,12 @@
 # Patches
 
-> Generated from `patches-list.json` — **v1.0.0-dev.4** (`dev`) · **1 patch** across **1 app** · back to [README](README.md)
+> Generated from `patches-list.json` — **v1.0.0-dev.5** (`dev`) · **1 patch** across **1 app** · back to [README](README.md)
 
 ---
 
 ## Claude (com.anthropic.claude)
 
-**Supported versions:** `1.261222.19`
+**Supported versions:** `1.261224.19`
 
 | Patch | Details |
 |---|---|
