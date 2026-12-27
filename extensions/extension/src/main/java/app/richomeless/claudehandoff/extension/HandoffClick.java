@@ -6,7 +6,7 @@ import java.lang.reflect.Field;
  * Click handler for the injected "Export handoff" menu item.
  *
  * <p>Claude's menu items carry an obfuscated Kotlin {@code Function0}
- * ({@code Lq48/b;} in 1.261224.19, {@code invoke()Ljava/lang/Object;}).
+ * ({@code Lq48/b;} in 1.261225.19, {@code invoke()Ljava/lang/Object;}).
  * Extension source cannot implement that interface at compile time, so the
  * patch adds the interface and a generated {@code invoke()} method to this
  * class at patch time; {@code invoke()} calls {@link #export()} and returns
@@ -14,7 +14,7 @@ import java.lang.reflect.Field;
  * public and unrenamed (extension proguard rules keep everything).
  *
  * <p>The constructor captures Claude's chat-menu state holder object
- * ({@code Lg14/c;} in 1.261224.19) rather than the conversation id string,
+ * ({@code Lg14/c;} in 1.261225.19) rather than the conversation id string,
  * and the id is resolved lazily at tap time ({@code state.B.B}: id wrapper
  * field {@code B}, then its String field {@code B}). This keeps the menu
  * item unconditional: it is added even if the id is not populated yet at
@@ -38,7 +38,7 @@ public final class HandoffClick {
     private String resolveConversationId() {
         Object value = stateOrId;
         // Walk state.B.B (id wrapper, then id String) reflectively; the
-        // obfuscated field names are pinned to Claude 1.261224.19
+        // obfuscated field names are pinned to Claude 1.261225.19
         // (state holder Lg14/c, id wrapper Lf02/tn; both fields still named B).
         for (int depth = 0; depth < 2 && value != null && !(value instanceof String);
                 depth++) {
