@@ -1,3 +1,9 @@
+## [1.0.0-dev.8](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.7...v1.0.0-dev.8) (2026-12-27)
+
+### 🐛 Bug Fixes
+
+* resolve menu builder directly instead of fingerprint on Claude 1.261224.19 ([33161a7](https://github.com/richomeless/claude-handoff-patch/commit/33161a7cd27e902383886563b0485990ceefab95))
+
 ## [1.0.0-dev.7](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.6...v1.0.0-dev.7) (2026-12-27)
 
 ### 🐛 Bug Fixes
