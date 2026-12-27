@@ -26,7 +26,7 @@ import com.android.tools.smali.dexlib2.iface.reference.StringReference
  * runs out. No network, no quota use. Claude Code cloud-session export is
  * a separate menu/data path and is not covered yet.
  *
- * Hook (verified by static dex analysis of Claude 1.261224.19, see
+ * Hook (verified by static dex analysis of Claude 1.261225.19, see
  * MENU-HOOK.md in the project notes): the chat menu is built by a Compose
  * composable returning a List of menu entries. It is resolved directly
  * from its pinned class by name/signature and its instructions are
@@ -53,7 +53,7 @@ import com.android.tools.smali.dexlib2.iface.reference.StringReference
  * rewritten by the patcher). `invoke()` calls the extension export entry
  * and returns `kotlin.Unit`.
  *
- * All obfuscated names below are pinned to Claude 1.261224.19. Most are
+ * All obfuscated names below are pinned to Claude 1.261225.19. Most are
  * verified to exist before anything is injected; on any other build the
  * patch fails loudly instead of injecting references to missing classes.
  * The three exceptions are documented at PINNED_TYPES below.
@@ -71,38 +71,39 @@ private const val HANDOFF_CLICK =
 private const val FUNCTION0 = "Lq48/b;"
 
 /**
- * The chat overflow-menu builder composable: Ld51/cq;->H, private final
- * `(Object, Object)Object` in classes4.dex, resolved directly instead of
- * through the fingerprint matcher.
+ * The chat overflow-menu builder composable: Ld60/bx0;->B, private final
+ * `(Object, Object)Object` in classes5.dex (785 instructions, 44
+ * registers), resolved directly instead of through the fingerprint
+ * matcher.
  *
- * Why no fingerprint: three device tests (Manager 2.12.0 / Patcher
- * 2.9.1) proved the matcher does not see this build the way static dex
- * analysis does. dev.5's classDefByOrNull guard missed three types that
- * are defined in the stock base; dev.6's resource-literal fingerprint
- * failed to match although parsing the exact stock base proves the
- * literals occur in Ld51/cq;->H in the declared order (indexes 35, 512,
- * 576, 680, 740, 756 of 764) and match exactly one method in the whole
- * base; dev.7's re-anchored fingerprint (definingClass/name, the plain
- * string "change project", last factory call, last finalization call,
- * also scan-verified unique) still failed to match. The exact mechanism
- * (patcher class/method indexing vs. split-merge handling) is unproven,
- * so this patch stops depending on the matcher: the guard below already
- * proves classDefByOrNull finds Ld51/cq; on device, so the builder is
- * taken straight from that class def by name + signature and its
- * instructions are scanned for the same anchors the fingerprint used:
- * string "change project" (index 576), last menu item factory call
- * Le01/d;->BM(...)Lh26/bz; (index 748, the Delete item: destructive flag
- * set, mask 16, unlike the normal items' mask 28), and builder
- * finalization Lq32/t;->J(List)Lq33/d; (index 756). If resolution or
- * any anchor fails, the PatchException carries diagnostics (candidate
- * methods, instruction count, anchor indexes, pinned-type presence) so
- * one device test returns decisive evidence instead of a bare
- * "failed to match".
+ * Why no fingerprint: device tests on Claude 1.261224.19 (Manager
+ * 2.12.0 / Patcher 2.9.1) proved Morphe Manager can patch a cached
+ * copy of the previous Claude build while reporting the installed
+ * version: dev.5-dev.7 guard/fingerprint failures and dev.8's
+ * diagnostics (Ld51/cq;->H with 28 instructions, the 1.261222.19
+ * shape, instead of that build's 764-instruction builder) were all
+ * stale input, not patcher indexing. Clearing the Manager cache and
+ * re-selecting the installed app made dev.8 patch and work on
+ * 1.261224.19. Direct resolution plus instruction anchors keeps that
+ * failure mode diagnosable: the builder is taken from its pinned
+ * class def by name + signature and scanned for string
+ * "change project" (index 597), last menu item factory call
+ * Le02/p;->BQ(...)Lh26/bx; (index 769, the Delete item: destructive
+ * flag set, mask 16, unlike the normal items' mask 28), and builder
+ * finalization Lq32/t;->J(List)Lq33/d; (index 777). In the previous
+ * build Ld60/bx0; is an unrelated lambda class with no B method, so
+ * a cached 1.261224.19 (or older) input fails resolution/anchors and
+ * the error says to clear the Manager cache and re-select the
+ * installed app, instead of injecting 1.261225.19 references into a
+ * previous build's body (which could never root-mount over the
+ * installed app anyway). Every failure carries diagnostics
+ * (candidate methods, full method table of the builder class,
+ * instruction count, anchor indexes, pinned-type presence).
  */
-private const val MENU_BUILDER_CLASS = "Ld51/cq;"
-private const val MENU_BUILDER_NAME = "H"
-private const val MENU_FACTORY_CLASS = "Le01/d;"
-private const val MENU_FACTORY_NAME = "BM"
+private const val MENU_BUILDER_CLASS = "Ld60/bx0;"
+private const val MENU_BUILDER_NAME = "B"
+private const val MENU_FACTORY_CLASS = "Le02/p;"
+private const val MENU_FACTORY_NAME = "BQ"
 private const val MENU_FINALIZE_CLASS = "Lq32/t;"
 private const val MENU_FINALIZE_NAME = "J"
 
@@ -134,27 +135,27 @@ private fun exactCallIndexes(
 }
 
 /**
- * Pinned obfuscated types the injection references (1.261224.19) that are
+ * Pinned obfuscated types the injection references (1.261225.19) that are
  * existence-checked via classDefByOrNull before injecting.
  *
  * Deliberately NOT in this list: FUNCTION0 (Lq48/b;), the menu item type
- * (Lh26/bz;) and the divider singleton type (Lh26/c2;). All three ARE
- * defined in the stock base APK (Lq48/b; and Lh26/bz; in classes2.dex,
- * Lh26/c2; in classes5.dex, verified by parsing class_defs of the exact
- * 1.261224.19 base), and the stock menu code in classes4.dex itself
- * references all three (factory Le01/d;->BM(String,Lh21/d;,Z,String,
- * Lq48/b;,I)Lh26/bz; and field Lh26/c2;->CK:Lh26/c2;), so they resolve
- * at runtime wherever the stock menu works. But on device (Morphe
- * Manager 2.12.0 / Patcher 2.9.1, dev.5) classDefByOrNull returned null
- * for exactly these three while finding every type below, failing the
- * patch on the correct build. The lookup is therefore not a reliable
- * existence test for them; the direct builder resolution plus the
- * checks below still pin the build, and the injected smali only references these
- * types the same way the stock menu code already does.
+ * (Lh26/bx;) and the divider singleton type (Lh26/c1;). All three ARE
+ * defined in the stock base APK (Lq48/b; and Lh26/bx; in classes2.dex,
+ * Lh26/c1; in classes5.dex, verified by parsing class_defs of the exact
+ * 1.261225.19 base), and the stock menu code in classes5.dex itself
+ * references all three (factory Le02/p;->BQ(String,Lh21/d;,Z,String,
+ * Lq48/b;,I)Lh26/bx; and field Lh26/c1;->CK:Lh26/c1;), so they resolve
+ * at runtime wherever the stock menu works. They stay out of this guard
+ * so stale cached input (a previous Claude build, where these names
+ * exist as unrelated classes) reaches the explicit stale-input
+ * diagnostic below instead of a bare "types not found"; the direct
+ * builder resolution plus the checks below still pin the build, and the
+ * injected smali only references these types the same way the stock
+ * menu code already does.
  */
 private val PINNED_TYPES = listOf(
-    "Ld51/cq;", // menu lambda; field CJ captures the state holder
-    "Le01/d;", // menu item factory BM(...)
+    "Ld60/bx0;", // menu lambda; field CK captures the state holder
+    "Le02/p;", // menu item factory BQ(...)
     "Lh21/d;", // icon type; static field F is the icon catalog
     "Lh21/c;", // icon catalog; field D6 is the copy icon
     "Lq33/d;", // builder list; add(Object)Z
@@ -179,7 +180,10 @@ val exportHandoffPatch = bytecodePatch(
         val missing = PINNED_TYPES.filter { classDefByOrNull(it) == null }
         if (missing.isNotEmpty()) {
             throw PatchException(
-                "Export handoff: pinned Claude 1.261224.19 types not found: $missing"
+                "Export handoff: pinned Claude 1.261225.19 types not found: $missing. " +
+                    "If Morphe is patching a cached previous Claude build, " +
+                    "clear Morphe Manager's cache, re-select the installed " +
+                    "app, and patch again."
             )
         }
 
@@ -210,12 +214,36 @@ val exportHandoffPatch = bytecodePatch(
         // paste back: candidate methods, instruction count, anchor
         // indexes, and pinned-type presence in the patcher index.
         fun diagnostics(detail: String): String {
-            val presence = (PINNED_TYPES + listOf(FUNCTION0, "Lh26/bz;", "Lh26/c2;"))
+            val presence = (PINNED_TYPES + listOf(FUNCTION0, "Lh26/bx;", "Lh26/c1;"))
                 .joinToString(", ") { "$it=${classDefByOrNull(it) != null}" }
             return "Export handoff: $detail [pinned presence: $presence]"
         }
 
         val menuClass = mutableClassDefBy(MENU_BUILDER_CLASS)
+
+        // Full method table of the menu class as the patcher sees it,
+        // with per-method anchor counts. Included in every failure
+        // below so the error shows the actual input build's shape
+        // (dev.8 proved the patcher can be fed a cached previous
+        // Claude build: see MENU_BUILDER_CLASS).
+        fun methodTable(): String = menuClass.methods.joinToString(", ") { method ->
+            val methodInstructions =
+                method.implementation?.instructions?.toList().orEmpty()
+            val methodStringIndex = methodInstructions.indexOfFirst { instruction ->
+                ((instruction as? ReferenceInstruction)?.reference
+                    as? StringReference)?.string == "change project"
+            }
+            val methodFactoryCount = methodCallIndexes(
+                methodInstructions, MENU_FACTORY_CLASS, MENU_FACTORY_NAME
+            ).size
+            val methodFinalizeCount = methodCallIndexes(
+                methodInstructions, MENU_FINALIZE_CLASS, MENU_FINALIZE_NAME
+            ).size
+            "${method.name}(${method.parameterTypes.joinToString("") { it.toString() }})" +
+                "${method.returnType} flags=0x${Integer.toHexString(method.accessFlags)} " +
+                "insns=${methodInstructions.size} string@$methodStringIndex " +
+                "factory=$methodFactoryCount finalize=$methodFinalizeCount"
+        }
         val signatureCandidates = menuClass.methods.filter { method ->
             method.returnType == "Ljava/lang/Object;" &&
                 method.parameterTypes.map { it.toString() } ==
@@ -226,11 +254,25 @@ val exportHandoffPatch = bytecodePatch(
             val described = signatureCandidates.joinToString(", ") { method ->
                 "${method.name} flags=0x${Integer.toHexString(method.accessFlags)}"
             }
+            // In Claude 1.261224.19 Ld60/bx0; is an unrelated lambda
+            // class with no B method, so a missing/ambiguous B is the
+            // stale-cached-input signature (see MENU_BUILDER_CLASS).
+            val staleNote = if (candidates.isEmpty()) {
+                "Morphe appears to be patching a cached copy of a " +
+                    "previous Claude build (1.261224.19 or older), not " +
+                    "the installed 1.261225.19. Clear Morphe Manager's " +
+                    "cache, remove Claude from Manager and re-select " +
+                    "the installed app, then patch again. "
+            } else {
+                ""
+            }
             throw PatchException(
                 diagnostics(
-                    "expected exactly one $MENU_BUILDER_CLASS->$MENU_BUILDER_NAME" +
+                    staleNote +
+                        "expected exactly one $MENU_BUILDER_CLASS->$MENU_BUILDER_NAME" +
                         "(Object,Object)Object, found ${candidates.size}; " +
-                        "(Object,Object)Object methods in class: [$described]"
+                        "(Object,Object)Object methods in class: [$described]; " +
+                        "all methods in class: [${methodTable()}]"
                 )
             )
         }
@@ -243,9 +285,9 @@ val exportHandoffPatch = bytecodePatch(
                 )
             )
 
-        // Anchors, in stock order: "change project" string (576), last
-        // factory call BM (748, the Delete item), last finalization
-        // call J (756). Exact-signature indexes are recorded for
+        // Anchors, in stock order: "change project" string (597), last
+        // factory call BQ (769, the Delete item), last finalization
+        // call J (777). Exact-signature indexes are recorded for
         // diagnostics; the anchors themselves match on class + name so
         // a reference-signature indexing quirk cannot fail the patch
         // the way the fingerprint filters did.
@@ -265,7 +307,7 @@ val exportHandoffPatch = bytecodePatch(
                 "Ljava/lang/String;", "Lh21/d;", "Z",
                 "Ljava/lang/String;", FUNCTION0, "I"
             ),
-            "Lh26/bz;"
+            "Lh26/bx;"
         )
         val exactFinalizeIndexes = exactCallIndexes(
             instructions, MENU_FINALIZE_CLASS, MENU_FINALIZE_NAME,
@@ -273,8 +315,8 @@ val exportHandoffPatch = bytecodePatch(
         )
         val deleteFactoryIndex = factoryIndexes.lastOrNull() ?: -1
         val finalizeIndex = finalizeIndexes.lastOrNull() ?: -1
-        // Delete guard `if-eqz v33` is 17 instructions before the
-        // Delete item factory call (731 vs 748), verified against the
+        // Delete guard `if-eqz v34` is 17 instructions before the
+        // Delete item factory call (752 vs 769), verified against the
         // stock instruction stream.
         val deleteGuardIndex = deleteFactoryIndex - 17
         val anchorsValid = stringIndex >= 0 &&
@@ -283,9 +325,25 @@ val exportHandoffPatch = bytecodePatch(
             deleteGuardIndex > stringIndex &&
             instructions[deleteGuardIndex].opcode == Opcode.IF_EQZ
         if (!anchorsValid) {
+            // Stale-input signature: B exists but is not the
+            // 785-instruction builder of 1.261225.19, so the patcher
+            // was fed a different (cached previous) build. Say so
+            // plainly with the remedy; injecting this build's
+            // references into another body could never root-mount
+            // over the installed app.
+            val staleNote = if (instructions.size != 785) {
+                "Morphe appears to be patching a cached copy of a " +
+                    "previous Claude build (1.261224.19 or older), not " +
+                    "the installed 1.261225.19. Clear Morphe Manager's " +
+                    "cache, remove Claude from Manager and re-select " +
+                    "the installed app, then patch again. "
+            } else {
+                ""
+            }
             throw PatchException(
                 diagnostics(
-                    "menu builder anchors not found in expected shape; " +
+                    staleNote +
+                        "menu builder anchors not found in expected shape; " +
                         "method=$MENU_BUILDER_CLASS->$MENU_BUILDER_NAME " +
                         "flags=0x${Integer.toHexString(menuMethod.accessFlags)} " +
                         "instructions=${instructions.size} " +
@@ -297,12 +355,13 @@ val exportHandoffPatch = bytecodePatch(
                         "deleteGuardIndex=$deleteGuardIndex " +
                         "guardOpcode=" +
                         (instructions.getOrNull(deleteGuardIndex)?.opcode
-                            ?.toString() ?: "none")
+                            ?.toString() ?: "none") +
+                        "; all methods in class: [${methodTable()}]"
                 )
             )
         }
 
-        // Builder list register (v9 in 1.261224.19), derived from the
+        // Builder list register (v9 in 1.261225.19), derived from the
         // finalization call instead of hard-coded.
         val builderRegister = instructions[finalizeIndex].registersUsed.first()
 
@@ -320,27 +379,28 @@ val exportHandoffPatch = bytecodePatch(
         //
         // Fix: insert the same append block into BOTH branches, at
         // points reached by fall-through, so exactly one copy runs:
-        //  1. right after the Delete guard `if-eqz v33, else`
-        //     (instruction 731 in 1.261224.19, 17 instructions before
-        //     the Delete item factory call at 748, and 9 before the
-        //     Delete label literal at 740), so the item lands above
+        //  1. right after the Delete guard `if-eqz v34, else`
+        //     (instruction 752 in 1.261225.19, 17 instructions before
+        //     the Delete item factory call at 769, and 9 before the
+        //     Delete label literal at 761), so the item lands above
         //     the divider + Delete that this branch then appends;
         //  2. immediately before finalization (the else branch's
         //     fall-through), appending last when there is no Delete.
         // Explicit registers v0..v6 mirror the stock Delete block:
         // v0 label, v1 icon, v2 destructive, v3 tag, v4 onClick,
         // v5 mask 28 (same as stock normal items), v6 scratch.
-        // v6 holds the divider singleton (Lh26/c2;->CK) that the
+        // v6 holds the divider singleton (Lh26/c1;->CK) that the
         // Delete branch appends after insertion point 1, and v4 is
         // reused by the Delete block, so the block restores both
         // (v6 divider, v4 icon catalog from Lh21/d;->F) before
         // returning. No employee
         // flag test and no null-id guard: the click captures the
-        // menu state holder (this.CJ, p0 is never overwritten) and
+        // menu state holder (this.CK, the Lg14/c; whose B.B is the
+        // conversation id; p0 is never overwritten) and
         // resolves the conversation id lazily at tap time. Label is
         // a plain string for now ("Export handoff").
         val appendItem = """
-            iget-object v6, p0, Ld51/cq;->CJ:Ljava/lang/Object;
+            iget-object v6, p0, Ld60/bx0;->CK:Ljava/lang/Object;
             new-instance v4, $HANDOFF_CLICK
             invoke-direct { v4, v6 }, $HANDOFF_CLICK-><init>(Ljava/lang/Object;)V
             const-string v0, "Export handoff"
@@ -349,10 +409,10 @@ val exportHandoffPatch = bytecodePatch(
             const/4 v2, 0x0
             const/4 v3, 0x0
             const/16 v5, 0x1c
-            invoke-static/range { v0 .. v5 }, Le01/d;->BM(Ljava/lang/String;Lh21/d;ZLjava/lang/String;Lq48/b;I)Lh26/bz;
+            invoke-static/range { v0 .. v5 }, Le02/p;->BQ(Ljava/lang/String;Lh21/d;ZLjava/lang/String;Lq48/b;I)Lh26/bx;
             move-result-object v0
             sget-object v4, Lh21/d;->F:Lh21/c;
-            sget-object v6, Lh26/c2;->CK:Lh26/c2;
+            sget-object v6, Lh26/c1;->CK:Lh26/c1;
             invoke-virtual { v$builderRegister, v0 }, Lq33/d;->add(Ljava/lang/Object;)Z
         """
 
