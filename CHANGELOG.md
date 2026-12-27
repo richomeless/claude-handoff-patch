@@ -1,3 +1,9 @@
+## [1.0.0-dev.6](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.5...v1.0.0-dev.6) (2026-12-27)
+
+### 🐛 Bug Fixes
+
+* don't existence-check types the patcher lookup misses on Claude 1.261224.19 ([5ff30df](https://github.com/richomeless/claude-handoff-patch/commit/5ff30df359df3382c016b463e5e940dca83e699c))
+
 ## [1.0.0-dev.5](https://github.com/richomeless/claude-handoff-patch/compare/v1.0.0-dev.4...v1.0.0-dev.5) (2026-12-27)
 
 ### 🚀 Updated App Support
